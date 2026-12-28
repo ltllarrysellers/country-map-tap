@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Country Map Tap — Interactive World Geography Quiz</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- D3.js v7 & TopoJSON Client -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b132b;
+      color: #f8fafc;
+    }
+
+    /* Ocean background gradient */
+    #map-container {
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 45%, #162447 0%, #0b132b 75%, #070d1e 100%);
+      position: relative;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #map-container:active {
+      cursor: grabbing;
+    }
+
+    svg#world-map {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Country path styling */
+    .country {
+      fill: #334155;
+      stroke: #0f172a;
+      stroke-width: 0.45px;
+      vector-effect: non-scaling-stroke;
+      transition: fill 0.15s ease, stroke 0.15s ease, filter 0.15s ease;
+      cursor: pointer;
+    }
+
+    .country:hover {
+      fill: #475569;
+      stroke: #94a3b8;
+      stroke-width: 0.8px;
+    }
+
+    .country.dimmed {
+      fill: #1e293b;
+      stroke: #0f172a;
+      opacity: 0.65;
+    }
+
+    .country.correct {
+      fill: #10b981 !important;
+      stroke: #a7f3d0 !important;
+      stroke-width: 1.2px !important;
+      filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.7));
+    }
+
+    .country.wrong {
+      fill: #f43f5e !important;
+      stroke: #fecdd3 !important;
+      stroke-width: 1.2px !important;
+      filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.7));
+    }
+
+    .country.reveal {
+      fill: #f59e0b !important;
+      stroke: #fef3c7 !important;
+      stroke-width: 1.4px !important;
+      animation: pulseReveal 0.8s ease-in-out infinite alternate;
+    }
+
+    @keyframes pulseReveal {
+      from {
+        fill: #f59e0b;
+        filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.6));
+      }
+      to {
+        fill: #10b981;
+        filter: drop-shadow(0 0 14px rgba(16, 185, 129, 0.95));
+      }
+    }
+
+    /* Sphere graticule subtle ocean outline */
+    .graticule {
+      fill: none;
+      stroke: rgba(148, 163, 184, 0.08);
+      stroke-width: 0.5px;
+      pointer-events: none;
+    }
+
+    .sphere {
+      fill: rgba(15, 23, 42, 0.35);
+      stroke: rgba(148, 163, 184, 0.16);
+      stroke-width: 0.8px;
+      pointer-events: none;
+    }
+
+    /* Glassmorphism panels */
+    .glass {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Smooth UI transitions */
+    .fade-in {
+      animation: fadeIn 0.25s ease-out forwards;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Custom scrollbar for missed countries list */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+      border-radius: 999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body class="select-none">
+  <!-- Main Map Container -->
+  <div id="map-container">
+    <svg id="world-map" aria-label="Interactive world map"></svg>
+
+    <!-- Hover Tooltip (Desktop) -->
+    <div id="hover-tooltip" class="hidden pointer-events-none fixed z-30 px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-900/90 text-slate-200 border border-slate-700/80 shadow-lg">
+      Tap to select
+    </div>
+
+    <!-- Top Floating HUD (Active during game) -->
+    <header id="game-hud" class="hidden fixed top-3 left-3 right-3 z-20 flex flex-col gap-2 pointer-events-none">
+      <div class="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-2">
+        <!-- Left Stats Pill -->
+        <div class="glass pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-4 text-xs sm:text-sm">
+          <div class="flex flex-col">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Progress</span>
+            <span id="hud-progress" class="font-bold text-slate-100 tabular-nums">1 / 10</span>
+          </div>
+          <div class="h-6 w-px bg-slate-700/80"></div>
+          <div class="flex flex-col">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Score</span>
+            <span id="hud-score" class="font-bold text-emerald-400 tabular-nums">0</span>
+          </div>
+          <div class="h-6 w-px bg-slate-700/80 hidden sm:block"></div>
+          <div class="flex-col hidden sm:flex">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Streak</span>
+            <span id="hud-streak" class="font-bold text-amber-400 tabular-nums">0 🔥</span>
+          </div>
+          <div class="h-6 w-px bg-slate-700/80 hidden md:block"></div>
+          <div class="flex-col hidden md:flex">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Accuracy</span>
+            <span id="hud-accuracy" class="font-bold text-sky-400 tabular-nums">100%</span>
+          </div>
+        </div>
+
+        <!-- Center Target Prompt Card -->
+        <div class="glass pointer-events-auto rounded-2xl px-5 py-2.5 flex-1 min-w-[220px] max-w-md mx-auto text-center border-sky-500/30">
+          <div class="flex items-center justify-center gap-1.5 text-[10px] sm:text-xs uppercase tracking-widest text-sky-400 font-semibold">
+            <span>Find this country</span>
+            <span id="hud-strikes" class="hidden ml-1 px-1.5 py-0.5 rounded bg-slate-800 text-rose-400 tracking-normal"></span>
+          </div>
+          <div id="target-country-name" class="text-lg sm:text-2xl font-extrabold text-white tracking-tight leading-tight mt-0.5">
+            Loading...
+          </div>
+          <div id="target-hint" class="hidden text-xs text-amber-300/95 font-medium mt-1"></div>
+        </div>
+
+        <!-- Right Controls Pill -->
+        <div class="glass pointer-events-auto rounded-2xl p-1.5 flex items-center gap-1">
+          <button id="btn-hint" title="Toggle Hint" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-amber-300 hover:bg-slate-800/90 transition flex items-center gap-1">
+            <span>💡</span>
+            <span class="hidden sm:inline">Hint</span>
+          </button>
+          <button id="btn-sound" title="Toggle Sound" class="p-2 rounded-xl text-slate-300 hover:bg-slate-800/90 transition text-sm">
+            🔊
+          </button>
+          <button id="btn-menu" title="Back to Menu" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800/90 transition">
+            Menu
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Feedback Toast / Next Bar (Bottom Center) -->
+    <div id="feedback-bar" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg fade-in">
+      <div class="glass rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border-slate-600/60">
+        <div class="flex items-center gap-3 min-w-0">
+          <div id="feedback-icon" class="w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 font-bold">
+            ✓
+          </div>
+          <div class="min-w-0">
+            <div id="feedback-title" class="font-bold text-sm sm:text-base text-white truncate">Correct!</div>
+            <div id="feedback-subtitle" class="text-xs text-slate-300 truncate">You tapped Japan.</div>
+          </div>
+        </div>
+        <button id="btn-next" class="shrink-0 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm transition shadow-lg">
+          Next →
+        </button>
+      </div>
+    </div>
+
+    <!-- Bottom Right Map Zoom Controls -->
+    <div class="fixed bottom-5 right-4 z-20 flex flex-col gap-1.5">
+      <button id="zoom-in" title="Zoom In" class="glass w-10 h-10 rounded-xl flex items-center justify-center text-lg font-bold text-slate-200 hover:bg-slate-800 active:scale-95 transition">
+        +
+      </button>
+      <button id="zoom-out" title="Zoom Out" class="glass w-10 h-10 rounded-xl flex items-center justify-center text-lg font-bold text-slate-200 hover:bg-slate-800 active:scale-95 transition">
+        −
+      </button>
+      <button id="zoom-reset" title="Reset View" class="glass w-10 h-10 rounded-xl flex items-center justify-center text-xs font-bold text-sky-400 hover:bg-slate-800 active:scale-95 transition">
+        ↺
+      </button>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
+      <div class="w-10 h-10 border-4 border-sky-500/30 border-t-sky-400 rounded-full animate-spin"></div>
+      <div class="text-sm font-medium text-slate-300">Loading world map boundaries...</div>
+    </div>
+
+    <!-- Start / Setup Modal -->
+    <div id="start-modal" class="hidden fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-[3px] flex items-center justify-center p-4">
+      <div class="glass rounded-3xl p-6 sm:p-8 max-w-md w-full fade-in border-slate-700/80">
+        <div class="flex items-center gap-3 mb-2">
+          <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-400 to-sky-500 flex items-center justify-center text-2xl shadow-lg">
+            🌍
+          </div>
+          <div>
+            <h1 class="text-2xl font-extrabold text-white tracking-tight">Country Map Tap</h1>
+            <p class="text-xs text-slate-400 font-medium">Interactive World Geography Quiz</p>
+          </div>
+        </div>
+
+        <div class="space-y-4 mt-5">
+          <!-- Region Selection -->
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Region</label>
+            <div id="region-options" class="grid grid-cols-3 gap-2">
+              <button data-region="All" class="option-btn active px-3 py-2 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400 text-sky-200">All World</button>
+              <button data-region="Europe" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">Europe</button>
+              <button data-region="Asia" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">Asia</button>
+              <button data-region="Africa" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">Africa</button>
+              <button data-region="Americas" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">Americas</button>
+              <button data-region="Oceania" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">Oceania</button>
+            </div>
+          </div>
+
+          <!-- Round Length -->
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Round Length</label>
+            <div id="length-options" class="grid grid-cols-3 gap-2">
+              <button data-length="10" class="option-btn active px-3 py-2 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400 text-sky-200">10 Countries</button>
+              <button data-length="20" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">20 Countries</button>
+              <button data-length="all" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">All in Region</button>
+            </div>
+          </div>
+
+          <!-- Attempts Mode -->
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Attempts per Country</label>
+            <div id="mode-options" class="grid grid-cols-2 gap-2">
+              <button data-tries="1" class="option-btn active px-3 py-2 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400 text-sky-200">1 Try (Classic)</button>
+              <button data-tries="3" class="option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500">3 Tries (Study)</button>
+            </div>
+          </div>
+
+          <!-- Toggles -->
+          <div class="flex items-center justify-between pt-1">
+            <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-300 font-medium">
+              <input id="opt-auto-hint" type="checkbox" class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500" />
+              Always show region/capital hint
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-300 font-medium">
+              <input id="opt-auto-next" type="checkbox" class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500" checked />
+              Auto-advance
+            </label>
+          </div>
+        </div>
+
+        <button id="btn-start" class="w-full mt-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-sky-400 hover:from-emerald-300 hover:to-sky-300 text-slate-950 font-extrabold text-sm tracking-wide shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition">
+          Start Quiz
+        </button>
+
+        <p class="text-[11px] text-slate-400 text-center mt-3">
+          Tip: Scroll/pinch to zoom into small countries, drag to pan.
+        </p>
+      </div>
+    </div>
+
+    <!-- Game Over Summary Modal -->
+    <div id="gameover-modal" class="hidden fixed inset-0 z-40 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="glass rounded-3xl p-6 sm:p-8 max-w-md w-full fade-in border-slate-700/80">
+        <div class="text-center">
+          <div id="summary-emoji" class="text-4xl mb-2">🎉</div>
+          <h2 class="text-2xl font-extrabold text-white tracking-tight">Round Complete!</h2>
+          <p id="summary-subtitle" class="text-xs text-slate-400 mt-1">All World · 10 Countries</p>
+        </div>
+
+        <!-- Score Grid -->
+        <div class="grid grid-cols-3 gap-2.5 mt-5">
+          <div class="bg-slate-800/70 rounded-2xl p-3 text-center border border-slate-700/70">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Score</div>
+            <div id="summary-score" class="text-xl font-extrabold text-emerald-400 mt-0.5 tabular-nums">0</div>
+          </div>
+          <div class="bg-slate-800/70 rounded-2xl p-3 text-center border border-slate-700/70">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Accuracy</div>
+            <div id="summary-accuracy" class="text-xl font-extrabold text-sky-400 mt-0.5 tabular-nums">0%</div>
+          </div>
+          <div class="bg-slate-800/70 rounded-2xl p-3 text-center border border-slate-700/70">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Best Streak</div>
+            <div id="summary-streak" class="text-xl font-extrabold text-amber-400 mt-0.5 tabular-nums">0</div>
+          </div>
+        </div>
+
+        <!-- Missed Countries List -->
+        <div id="missed-section" class="hidden mt-5">
+          <div class="text-xs font-semibold uppercase tracking-wider text-rose-400 mb-2">Countries to Review</div>
+          <div id="missed-list" class="custom-scroll max-h-36 overflow-y-auto space-y-1.5 pr-1"></div>
+        </div>
+
+        <div class="flex flex-col gap-2.5 mt-6">
+          <button id="btn-practice-missed" class="hidden w-full py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition active:scale-[0.98]">
+            Practice Missed Countries
+          </button>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button id="btn-play-again" class="py-3 rounded-2xl bg-gradient-to-r from-emerald-400 to-sky-400 hover:from-emerald-300 hover:to-sky-300 text-slate-950 font-bold text-sm transition active:scale-[0.98]">
+              Play Again
+            </button>
+            <button id="btn-back-menu" class="py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm border border-slate-700 transition">
+              Change Setup
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Built-in Country Metadata mapped by ISO 3166-1 numeric code (string, 3 digits).
+     * Ensures accurate names, regions, and capital hints with zero extra API dependencies.
+     */
+    const COUNTRY_DATA = {
+      "004": { name: "Afghanistan", region: "Asia", capital: "Kabul" },
+      "008": { name: "Albania", region: "Europe", capital: "Tirana" },
+      "012": { name: "Algeria", region: "Africa", capital: "Algiers" },
+      "024": { name: "Angola", region: "Africa", capital: "Luanda" },
+      "032": { name: "Argentina", region: "Americas", capital: "Buenos Aires" },
+      "051": { name: "Armenia", region: "Asia", capital: "Yerevan" },
+      "036": { name: "Australia", region: "Oceania", capital: "Canberra" },
+      "040": { name: "Austria", region: "Europe", capital: "Vienna" },
+      "031": { name: "Azerbaijan", region: "Asia", capital: "Baku" },
+      "044": { name: "Bahamas", region: "Americas", capital: "Nassau" },
+      "050": { name: "Bangladesh", region: "Asia", capital: "Dhaka" },
+      "112": { name: "Belarus", region: "Europe", capital: "Minsk" },
+      "056": { name: "Belgium", region: "Europe", capital: "Brussels" },
+      "084": { name: "Belize", region: "Americas", capital: "Belmopan" },
+      "204": { name: "Benin", region: "Africa", capital: "Porto-Novo" },
+      "064": { name: "Bhutan", region: "Asia", capital: "Thimphu" },
+      "068": { name: "Bolivia", region: "Americas", capital: "Sucre / La Paz" },
+      "070": { name: "Bosnia and Herzegovina", region: "Europe", capital: "Sarajevo" },
+      "072": { name: "Botswana", region: "Africa", capital: "Gaborone" },
+      "076": { name: "Brazil", region: "Americas", capital: "Brasília" },
+      "096": { name: "Brunei", region: "Asia", capital: "Bandar Seri Begawan" },
+      "100": { name: "Bulgaria", region: "Europe", capital: "Sofia" },
+      "854": { name: "Burkina Faso", region: "Africa", capital: "Ouagadougou" },
+      "108": { name: "Burundi", region: "Africa", capital: "Gitega" },
+      "116": { name: "Cambodia", region: "Asia", capital: "Phnom Penh" },
+      "120": { name: "Cameroon", region: "Africa", capital: "Yaoundé" },
+      "124": { name: "Canada", region: "Americas", capital: "Ottawa" },
+      "140": { name: "Central African Republic", region: "Africa", capital: "Bangui" },
+      "148": { name: "Chad", region: "Africa", capital: "N'Djamena" },
+      "152": { name: "Chile", region: "Americas", capital: "Santiago" },
+      "156": { name: "China", region: "Asia", capital: "Beijing" },
+      "170": { name: "Colombia", region: "Americas", capital: "Bogotá" },
+      "178": { name: "Republic of the Congo", region: "Africa", capital: "Brazzaville" },
+      "180": { name: "Democratic Republic of the Congo", region: "Africa", capital: "Kinshasa" },
+      "188": { name: "Costa Rica", region: "Americas", capital: "San José" },
+      "384": { name: "Côte d'Ivoire", region: "Africa", capital: "Yamoussoukro" },
+      "191": { name: "Croatia", region: "Europe", capital: "Zagreb" },
+      "192": { name: "Cuba", region: "Americas", capital: "Havana" },
+      "196": { name: "Cyprus", region: "Europe", capital: "Nicosia" },
+      "203": { name: "Czechia", region: "Europe", capital: "Prague" },
+      "208": { name: "Denmark", region: "Europe", capital: "Copenhagen" },
+      "262": { name: "Djibouti", region: "Africa", capital: "Djibouti" },
+      "214": { name: "Dominican Republic", region: "Americas", capital: "Santo Domingo" },
+      "218": { name: "Ecuador", region: "Americas", capital: "Quito" },
+      "818": { name: "Egypt", region: "Africa", capital: "Cairo" },
+      "222": { name: "El Salvador", region: "Americas", capital: "San Salvador" },
+      "226": { name: "Equatorial Guinea", region: "Africa", capital: "Malabo" },
+      "232": { name: "Eritrea", region: "Africa", capital: "Asmara" },
+      "233": { name: "Estonia", region: "Europe", capital: "Tallinn" },
+      "748": { name: "Eswatini", region: "Africa", capital: "Mbabane" },
+      "231": { name: "Ethiopia", region: "Africa", capital: "Addis Ababa" },
+      "242": { name: "Fiji", region: "Oceania", capital: "Suva" },
+      "246": { name: "Finland", region: "Europe", capital: "Helsinki" },
+      "250": { name: "France", region: "Europe", capital: "Paris" },
+      "266": { name: "Gabon", region: "Africa", capital: "Libreville" },
+      "270": { name: "Gambia", region: "Africa", capital: "Banjul" },
+      "268": { name: "Georgia", region: "Asia", capital: "Tbilisi" },
+      "276": { name: "Germany", region: "Europe", capital: "Berlin" },
+      "288": { name: "Ghana", region: "Africa", capital: "Accra" },
+      "300": { name: "Greece", region: "Europe", capital: "Athens" },
+      "304": { name: "Greenland", region: "Americas", capital: "Nuuk" },
+      "320": { name: "Guatemala", region: "Americas", capital: "Guatemala City" },
+      "324": { name: "Guinea", region: "Africa", capital: "Conakry" },
+      "624": { name: "Guinea-Bissau", region: "Africa", capital: "Bissau" },
+      "328": { name: "Guyana", region: "Americas", capital: "Georgetown" },
+      "332": { name: "Haiti", region: "Americas", capital: "Port-au-Prince" },
+      "340": { name: "Honduras", region: "Americas", capital: "Tegucigalpa" },
+      "348": { name: "Hungary", region: "Europe", capital: "Budapest" },
+      "352": { name: "Iceland", region: "Europe", capital: "Reykjavik" },
+      "356": { name: "India", region: "Asia", capital: "New Delhi" },
+      "360": { name: "Indonesia", region: "Asia", capital: "Jakarta" },
+      "364": { name: "Iran", region: "Asia", capital: "Tehran" },
+      "368": { name: "Iraq", region: "Asia", capital: "Baghdad" },
+      "372": { name: "Ireland", region: "Europe", capital: "Dublin" },
+      "376": { name: "Israel", region: "Asia", capital: "Jerusalem" },
+      "380": { name: "Italy", region: "Europe", capital: "Rome" },
+      "388": { name: "Jamaica", region: "Americas", capital: "Kingston" },
+      "392": { name: "Japan", region: "Asia", capital: "Tokyo" },
+      "400": { name: "Jordan", region: "Asia", capital: "Amman" },
+      "398": { name: "Kazakhstan", region: "Asia", capital: "Astana" },
+      "404": { name: "Kenya", region: "Africa", capital: "Nairobi" },
+      "414": { name: "Kuwait", region: "Asia", capital: "Kuwait City" },
+      "417": { name: "Kyrgyzstan", region: "Asia", capital: "Bishkek" },
+      "418": { name: "Laos", region: "Asia", capital: "Vientiane" },
+      "428": { name: "Latvia", region: "Europe", capital: "Riga" },
+      "422": { name: "Lebanon", region: "Asia", capital: "Beirut" },
+      "426": { name: "Lesotho", region: "Africa", capital: "Maseru" },
+      "430": { name: "Liberia", region: "Africa", capital: "Monrovia" },
+      "434": { name: "Libya", region: "Africa", capital: "Tripoli" },
+      "440": { name: "Lithuania", region: "Europe", capital: "Vilnius" },
+      "442": { name: "Luxembourg", region: "Europe", capital: "Luxembourg" },
+      "450": { name: "Madagascar", region: "Africa", capital: "Antananarivo" },
+      "454": { name: "Malawi", region: "Africa", capital: "Lilongwe" },
+      "458": { name: "Malaysia", region: "Asia", capital: "Kuala Lumpur" },
+      "466": { name: "Mali", region: "Africa", capital: "Bamako" },
+      "478": { name: "Mauritania", region: "Africa", capital: "Nouakchott" },
+      "484": { name: "Mexico", region: "Americas", capital: "Mexico City" },
+      "498": { name: "Moldova", region: "Europe", capital: "Chișinău" },
+      "496": { name: "Mongolia", region: "Asia", capital: "Ulaanbaatar" },
+      "499": { name: "Montenegro", region: "Europe", capital: "Podgorica" },
+      "504": { name: "Morocco", region: "Africa", capital: "Rabat" },
+      "508": { name: "Mozambique", region: "Africa", capital: "Maputo" },
+      "104": { name: "Myanmar", region: "Asia", capital: "Naypyidaw" },
+      "516": { name: "Namibia", region: "Africa", capital: "Windhoek" },
+      "524": { name: "Nepal", region: "Asia", capital: "Kathmandu" },
+      "528": { name: "Netherlands", region: "Europe", capital: "Amsterdam" },
+      "540": { name: "New Caledonia", region: "Oceania", capital: "Nouméa" },
+      "554": { name: "New Zealand", region: "Oceania", capital: "Wellington" },
+      "558": { name: "Nicaragua", region: "Americas", capital: "Managua" },
+      "562": { name: "Niger", region: "Africa", capital: "Niamey" },
+      "566": { name: "Nigeria", region: "Africa", capital: "Abuja" },
+      "408": { name: "North Korea", region: "Asia", capital: "Pyongyang" },
+      "807": { name: "North Macedonia", region: "Europe", capital: "Skopje" },
+      "578": { name: "Norway", region: "Europe", capital: "Oslo" },
+      "512": { name: "Oman", region: "Asia", capital: "Muscat" },
+      "586": { name: "Pakistan", region: "Asia", capital: "Islamabad" },
+      "275": { name: "Palestine", region: "Asia", capital: "Ramallah / East Jerusalem" },
+      "591": { name: "Panama", region: "Americas", capital: "Panama City" },
+      "598": { name: "Papua New Guinea", region: "Oceania", capital: "Port Moresby" },
+      "600": { name: "Paraguay", region: "Americas", capital: "Asunción" },
+      "604": { name: "Peru", region: "Americas", capital: "Lima" },
+      "608": { name: "Philippines", region: "Asia", capital: "Manila" },
+      "616": { name: "Poland", region: "Europe", capital: "Warsaw" },
+      "620": { name: "Portugal", region: "Europe", capital: "Lisbon" },
+      "630": { name: "Puerto Rico", region: "Americas", capital: "San Juan" },
+      "634": { name: "Qatar", region: "Asia", capital: "Doha" },
+      "642": { name: "Romania", region: "Europe", capital: "Bucharest" },
+      "643": { name: "Russia", region: "Europe", capital: "Moscow" },
+      "646": { name: "Rwanda", region: "Africa", capital: "Kigali" },
+      "682": { name: "Saudi Arabia", region: "Asia", capital: "Riyadh" },
+      "686": { name: "Senegal", region: "Africa", capital: "Dakar" },
+      "688": { name: "Serbia", region: "Europe", capital: "Belgrade" },
+      "694": { name: "Sierra Leone", region: "Africa", capital: "Freetown" },
+      "703": { name: "Slovakia", region: "Europe", capital: "Bratislava" },
+      "705": { name: "Slovenia", region: "Europe", capital: "Ljubljana" },
+      "090": { name: "Solomon Islands", region: "Oceania", capital: "Honiara" },
+      "706": { name: "Somalia", region: "Africa", capital: "Mogadishu" },
+      "710": { name: "South Africa", region: "Africa", capital: "Pretoria / Cape Town" },
+      "410": { name: "South Korea", region: "Asia", capital: "Seoul" },
+      "728": { name: "South Sudan", region: "Africa", capital: "Juba" },
+      "724": { name: "Spain", region: "Europe", capital: "Madrid" },
+      "144": { name: "Sri Lanka", region: "Asia", capital: "Sri Jayawardenepura Kotte" },
+      "729": { name: "Sudan", region: "Africa", capital: "Khartoum" },
+      "740": { name: "Suriname", region: "Americas", capital: "Paramaribo" },
+      "752": { name: "Sweden", region: "Europe", capital: "Stockholm" },
+      "756": { name: "Switzerland", region: "Europe", capital: "Bern" },
+      "760": { name: "Syria", region: "Asia", capital: "Damascus" },
+      "158": { name: "Taiwan", region: "Asia", capital: "Taipei" },
+      "762": { name: "Tajikistan", region: "Asia", capital: "Dushanbe" },
+      "834": { name: "Tanzania", region: "Africa", capital: "Dodoma" },
+      "764": { name: "Thailand", region: "Asia", capital: "Bangkok" },
+      "626": { name: "Timor-Leste", region: "Asia", capital: "Dili" },
+      "768": { name: "Togo", region: "Africa", capital: "Lomé" },
+      "780": { name: "Trinidad and Tobago", region: "Americas", capital: "Port of Spain" },
+      "788": { name: "Tunisia", region: "Africa", capital: "Tunis" },
+      "792": { name: "Turkey", region: "Asia", capital: "Ankara" },
+      "795": { name: "Turkmenistan", region: "Asia", capital: "Ashgabat" },
+      "800": { name: "Uganda", region: "Africa", capital: "Kampala" },
+      "804": { name: "Ukraine", region: "Europe", capital: "Kyiv" },
+      "784": { name: "United Arab Emirates", region: "Asia", capital: "Abu Dhabi" },
+      "826": { name: "United Kingdom", region: "Europe", capital: "London" },
+      "840": { name: "United States of America", region: "Americas", capital: "Washington, D.C." },
+      "858": { name: "Uruguay", region: "Americas", capital: "Montevideo" },
+      "860": { name: "Uzbekistan", region: "Asia", capital: "Tashkent" },
+      "548": { name: "Vanuatu", region: "Oceania", capital: "Port Vila" },
+      "862": { name: "Venezuela", region: "Americas", capital: "Caracas" },
+      "704": { name: "Vietnam", region: "Asia", capital: "Hanoi" },
+      "732": { name: "Western Sahara", region: "Africa", capital: "Laayoune" },
+      "887": { name: "Yemen", region: "Asia", capital: "Sana'a" },
+      "894": { name: "Zambia", region: "Africa", capital: "Lusaka" },
+      "716": { name: "Zimbabwe", region: "Africa", capital: "Harare" }
+    };
+
+    // Approximate view centers [lon, lat, scaleMultiplier] for each region
+    const REGION_VIEWS = {
+      All: { center: [10, 15], scale: 1 },
+      Europe: { center: [15, 52], scale: 3.1 },
+      Asia: { center: [92, 34], scale: 2.0 },
+      Africa: { center: [20, 2], scale: 2.2 },
+      Americas: { center: [-82, 12], scale: 1.45 },
+      Oceania: { center: [148, -22], scale: 2.7 }
+    };
+
+    // --- Game State ---
+    const state = {
+      features: [],
+      featureById: new Map(),
+      region: "All",
+      roundLength: "10",
+      maxTries: 1,
+      autoHint: false,
+      autoNext: true,
+      soundEnabled: true,
+      active: false,
+      locked: false,
+      queue: [],
+      currentIndex: 0,
+      triesLeft: 1,
+      score: 0,
+      streak: 0,
+      bestStreak: 0,
+      correctCount: 0,
+      missed: [],
+      autoNextTimer: null
+    };
+
+    // --- Web Audio API Synthesizer (No external audio files) ---
+    let audioCtx = null;
+    function playTone(type) {
+      if (!state.soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === "correct") {
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(523.25, now); // C5
+          osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.12); // G5
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+          osc.start(now);
+          osc.stop(now + 0.35);
+        } else if (type === "wrong") {
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(220, now);
+          osc.frequency.exponentialRampToValueAtTime(140, now + 0.18);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          osc.start(now);
+          osc.stop(now + 0.25);
+        }
+      } catch (e) {
+        // Ignore audio errors on restricted environments
+      }
+    }
+
+    // --- DOM References ---
+    const svg = d3.select("#world-map");
+    const mapContainer = document.getElementById("map-container");
+    const tooltip = document.getElementById("hover-tooltip");
+    const loadingOverlay = document.getElementById("loading-overlay");
+    const startModal = document.getElementById("start-modal");
+    const gameoverModal = document.getElementById("gameover-modal");
+    const gameHud = document.getElementById("game-hud");
+    const feedbackBar = document.getElementById("feedback-bar");
+
+    let width = mapContainer.clientWidth;
+    let height = mapContainer.clientHeight;
+
+    const projection = d3.geoNaturalEarth1();
+    const path = d3.geoPath().projection(projection);
+    const g = svg.append("g").attr("id", "map-group");
+
+    // Zoom behavior
+    const zoom = d3.zoom()
+      .scaleExtent([1, 14])
+      .on("zoom", (event) => {
+        g.attr("transform", event.transform);
+      });
+
+    svg.call(zoom);
+
+    function fitProjection() {
+      width = mapContainer.clientWidth;
+      height = mapContainer.clientHeight;
+      svg.attr("viewBox", [0, 0, width, height]);
+      const baseScale = Math.min(width / 5.4, height / 2.85);
+      projection.scale(baseScale).translate([width / 2, height / 2 + 12]);
+      g.selectAll("path.sphere").attr("d", path);
+      g.selectAll("path.graticule").attr("d", path);
+      g.selectAll("path.country").attr("d", path);
+    }
+
+    function zoomToRegion(regionName, duration = 700) {
+      const view = REGION_VIEWS[regionName] || REGION_VIEWS.All;
+      const [x, y] = projection(view.center);
+      const k = view.scale;
+      const transform = d3.zoomIdentity
+        .translate(width / 2, height / 2)
+        .scale(k)
+        .translate(-x, -y);
+      svg.transition().duration(duration).call(zoom.transform, transform);
+    }
+
+    function zoomToFeature(feature, duration = 650) {
+      const bounds = path.bounds(feature);
+      const dx = bounds[1][0] - bounds[0][0];
+      const dy = bounds[1][1] - bounds[0][1];
+      const x = (bounds[0][0] + bounds[1][0]) / 2;
+      const y = (bounds[0][1] + bounds[1][1]) / 2;
+      const scale = Math.max(1.8, Math.min(8, 0.55 / Math.max(dx / width, dy / height, 0.03)));
+      const transform = d3.zoomIdentity
+        .translate(width / 2, height / 2)
+        .scale(scale)
+        .translate(-x, -y);
+      svg.transition().duration(duration).call(zoom.transform, transform);
+    }
+
+    // --- Load World TopoJSON ---
+    async function initMap() {
+      try {
+        const res = await fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json");
+        if (!res.ok) throw new Error("Failed to fetch world atlas");
+        const world = await res.json();
+        const countries = topojson.feature(world, world.objects.countries);
+
+        // Keep only countries present in our verified COUNTRY_DATA table
+        state.features = countries.features
+          .map((f) => {
+            const idStr = String(f.id).padStart(3, "0");
+            const meta = COUNTRY_DATA[idStr];
+            if (!meta) return null;
+            return { ...f, id: idStr, meta };
+          })
+          .filter(Boolean);
+
+        state.features.forEach((f) => state.featureById.set(f.id, f));
+
+        // Draw sphere & subtle graticule
+        g.append("path")
+          .datum({ type: "Sphere" })
+          .attr("class", "sphere");
+
+        g.append("path")
+          .datum(d3.geoGraticule10())
+          .attr("class", "graticule");
+
+        // Draw country polygons
+        g.selectAll("path.country")
+          .data(state.features)
+          .join("path")
+          .attr("class", "country")
+          .attr("data-id", (d) => d.id)
+          .on("mouseenter", function (event, d) {
+            if (!state.active || state.locked) return;
+            tooltip.classList.remove("hidden");
+            tooltip.textContent = "Tap to pick this country";
+          })
+          .on("mousemove", function (event) {
+            if (tooltip.classList.contains("hidden")) return;
+            tooltip.style.left = `${event.clientX + 12}px`;
+            tooltip.style.top = `${event.clientY - 28}px`;
+          })
+          .on("mouseleave", function () {
+            tooltip.classList.add("hidden");
+          })
+          .on("click", function (event, d) {
+            event.stopPropagation();
+            if (!state.active || state.locked) return;
+            handleCountryGuess(d, this);
+          });
+
+        fitProjection();
+        loadingOverlay.classList.add("hidden");
+        startModal.classList.remove("hidden");
+      } catch (err) {
+        console.error(err);
+        loadingOverlay.innerHTML = `
+          <div class="text-rose-400 font-semibold text-sm">Could not load map data.</div>
+          <div class="text-xs text-slate-400">Please check your internet connection and reload.</div>
+        `;
+      }
+    }
+
+    // --- Helper: Shuffle Array ---
+    function shuffle(arr) {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    // --- Start Game ---
+    function startGame(customQueue = null) {
+      clearTimeout(state.autoNextTimer);
+      state.active = true;
+      state.locked = false;
+      state.currentIndex = 0;
+      state.score = 0;
+      state.streak = 0;
+      state.bestStreak = 0;
+      state.correctCount = 0;
+      state.missed = [];
+
+      if (customQueue && customQueue.length > 0) {
+        state.queue = shuffle(customQueue);
+      } else {
+        const pool = state.region === "All"
+          ? state.features
+          : state.features.filter((f) => f.meta.region === state.region);
+        const shuffled = shuffle(pool);
+        const count = state.roundLength === "all"
+          ? shuffled.length
+          : Math.min(Number(state.roundLength), shuffled.length);
+        state.queue = shuffled.slice(0, count);
+      }
+
+      // Reset map classes & highlight active region
+      g.selectAll("path.country")
+        .classed("correct", false)
+        .classed("wrong", false)
+        .classed("reveal", false)
+        .classed("dimmed", (d) => !customQueue && state.region !== "All" && d.meta.region !== state.region);
+
+      startModal.classList.add("hidden");
+      gameoverModal.classList.add("hidden");
+      feedbackBar.classList.add("hidden");
+      gameHud.classList.remove("hidden");
+
+      zoomToRegion(customQueue ? "All" : state.region);
+      loadQuestion();
+    }
+
+    function loadQuestion() {
+      clearTimeout(state.autoNextTimer);
+      state.locked = false;
+      state.triesLeft = state.maxTries;
+      feedbackBar.classList.add("hidden");
+
+      // Clear previous highlights
+      g.selectAll("path.country")
+        .classed("correct", false)
+        .classed("wrong", false)
+        .classed("reveal", false);
+
+      const target = state.queue[state.currentIndex];
+      document.getElementById("target-country-name").textContent = target.meta.name;
+
+      const hintEl = document.getElementById("target-hint");
+      hintEl.textContent = `${target.meta.region} · Capital: ${target.meta.capital}`;
+      hintEl.classList.toggle("hidden", !state.autoHint);
+
+      updateHud();
+    }
+
+    function updateHud() {
+      const total = state.queue.length;
+      const shownIndex = Math.min(state.currentIndex + 1, total);
+      document.getElementById("hud-progress").textContent = `${shownIndex} / ${total}`;
+      document.getElementById("hud-score").textContent = state.score;
+      document.getElementById("hud-streak").textContent = `${state.streak} 🔥`;
+
+      const answered = state.currentIndex + (state.locked ? 1 : 0);
+      const acc = answered === 0 ? 100 : Math.round((state.correctCount / answered) * 100);
+      document.getElementById("hud-accuracy").textContent = `${acc}%`;
+
+      const strikesEl = document.getElementById("hud-strikes");
+      if (state.maxTries > 1) {
+        strikesEl.classList.remove("hidden");
+        strikesEl.textContent = "♥".repeat(state.triesLeft) + "♡".repeat(Math.max(0, state.maxTries - state.triesLeft));
+      } else {
+        strikesEl.classList.add("hidden");
+      }
+    }
+
+    function handleCountryGuess(guessedFeature, element) {
+      const target = state.queue[state.currentIndex];
+      const isCorrect = guessedFeature.id === target.id;
+      const el = d3.select(element);
+
+      if (isCorrect) {
+        state.locked = true;
+        state.correctCount++;
+        state.streak++;
+        state.bestStreak = Math.max(state.bestStreak, state.streak);
+        const bonus = state.triesLeft === state.maxTries ? 100 : 50;
+        state.score += bonus + (state.streak - 1) * 10;
+
+        el.classed("correct", true);
+        playTone("correct");
+        showFeedback(true, "Correct!", `That's ${target.meta.name} (+${bonus + (state.streak - 1) * 10} pts)`);
+        updateHud();
+
+        if (state.autoNext) {
+          state.autoNextTimer = setTimeout(nextQuestion, 1450);
+        }
+      } else {
+        state.triesLeft--;
+        el.classed("wrong", true);
+        playTone("wrong");
+
+        if (state.triesLeft > 0) {
+          updateHud();
+          showFeedback(
+            false,
+            `Not quite! (${state.triesLeft} left)`,
+            `You tapped ${guessedFeature.meta.name}. Try again!`,
+            true
+          );
+        } else {
+          state.locked = true;
+          state.streak = 0;
+          state.missed.push(target);
+
+          const correctPath = g.select(`path.country[data-id="${target.id}"]`);
+          correctPath.classed("reveal", true);
+          zoomToFeature(target);
+
+          showFeedback(
+            false,
+            "Missed!",
+            `You tapped ${guessedFeature.meta.name}. ${target.meta.name} is highlighted.`
+          );
+          updateHud();
+
+          if (state.autoNext) {
+            state.autoNextTimer = setTimeout(nextQuestion, 2800);
+          }
+        }
+      }
+    }
+
+    function showFeedback(isPositive, title, subtitle, keepUnlocked = false) {
+      const iconEl = document.getElementById("feedback-icon");
+      const titleEl = document.getElementById("feedback-title");
+      const subEl = document.getElementById("feedback-subtitle");
+      const nextBtn = document.getElementById("btn-next");
+
+      iconEl.textContent = isPositive ? "✓" : "✕";
+      iconEl.className = `w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 font-bold ${
+        isPositive ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"
+      }`;
+      titleEl.textContent = title;
+      subEl.textContent = subtitle;
+
+      nextBtn.classList.toggle("hidden", keepUnlocked);
+      nextBtn.textContent = state.currentIndex + 1 >= state.queue.length ? "Finish →" : "Next →";
+
+      feedbackBar.classList.remove("hidden");
+    }
+
+    function nextQuestion() {
+      clearTimeout(state.autoNextTimer);
+      if (state.currentIndex + 1 >= state.queue.length) {
+        finishGame();
+        return;
+      }
+      state.currentIndex++;
+      loadQuestion();
+    }
+
+    function finishGame() {
+      state.active = false;
+      gameHud.classList.add("hidden");
+      feedbackBar.classList.add("hidden");
+      tooltip.classList.add("hidden");
+
+      const total = state.queue.length;
+      const acc = total === 0 ? 0 : Math.round((state.correctCount / total) * 100);
+
+      document.getElementById("summary-subtitle").textContent = `${state.region === "All" ? "All World" : state.region} · ${total} Countries`;
+      document.getElementById("summary-score").textContent = state.score;
+      document.getElementById("summary-accuracy").textContent = `${acc}%`;
+      document.getElementById("summary-streak").textContent = state.bestStreak;
+      document.getElementById("summary-emoji").textContent = acc >= 90 ? "🏆" : acc >= 70 ? "🎉" : acc >= 40 ? "👍" : "🧭";
+
+      const missedSection = document.getElementById("missed-section");
+      const missedList = document.getElementById("missed-list");
+      const practiceBtn = document.getElementById("btn-practice-missed");
+
+      if (state.missed.length > 0) {
+        missedSection.classList.remove("hidden");
+        practiceBtn.classList.remove("hidden");
+        missedList.innerHTML = state.missed
+          .map(
+            (c) => `
+            <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 border border-slate-700/60 text-xs">
+              <span class="font-semibold text-slate-200">${c.meta.name}</span>
+              <span class="text-slate-400">${c.meta.region} · ${c.meta.capital}</span>
+            </div>
+          `
+          )
+          .join("");
+      } else {
+        missedSection.classList.add("hidden");
+        practiceBtn.classList.add("hidden");
+      }
+
+      gameoverModal.classList.remove("hidden");
+    }
+
+    // --- UI Event Listeners ---
+    function setupOptionGroup(containerId, key, datasetAttr) {
+      const container = document.getElementById(containerId);
+      container.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          container.querySelectorAll("button").forEach((b) => {
+            b.className = "option-btn px-3 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500";
+          });
+          btn.className = "option-btn active px-3 py-2 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400 text-sky-200";
+          state[key] = key === "maxTries" ? Number(btn.dataset[datasetAttr]) : btn.dataset[datasetAttr];
+        });
+      });
+    }
+
+    setupOptionGroup("region-options", "region", "region");
+    setupOptionGroup("length-options", "roundLength", "length");
+    setupOptionGroup("mode-options", "maxTries", "tries");
+
+    document.getElementById("opt-auto-hint").addEventListener("change", (e) => {
+      state.autoHint = e.target.checked;
+    });
+    document.getElementById("opt-auto-next").addEventListener("change", (e) => {
+      state.autoNext = e.target.checked;
+    });
+
+    document.getElementById("btn-start").addEventListener("click", () => startGame());
+    document.getElementById("btn-next").addEventListener("click", nextQuestion);
+
+    document.getElementById("btn-hint").addEventListener("click", () => {
+      document.getElementById("target-hint").classList.toggle("hidden");
+    });
+
+    document.getElementById("btn-sound").addEventListener("click", (e) => {
+      state.soundEnabled = !state.soundEnabled;
+      e.currentTarget.textContent = state.soundEnabled ? "🔊" : "🔇";
+    });
+
+    document.getElementById("btn-menu").addEventListener("click", () => {
+      clearTimeout(state.autoNextTimer);
+      state.active = false;
+      gameHud.classList.add("hidden");
+      feedbackBar.classList.add("hidden");
+      tooltip.classList.add("hidden");
+      startModal.classList.remove("hidden");
+    });
+
+    document.getElementById("btn-play-again").addEventListener("click", () => startGame());
+    document.getElementById("btn-back-menu").addEventListener("click", () => {
+      gameoverModal.classList.add("hidden");
+      startModal.classList.remove("hidden");
+    });
+    document.getElementById("btn-practice-missed").addEventListener("click", () => {
+      startGame(state.missed);
+    });
+
+    // Zoom control buttons
+    document.getElementById("zoom-in").addEventListener("click", () => {
+      svg.transition().duration(250).call(zoom.scaleBy, 1.5);
+    });
+    document.getElementById("zoom-out").addEventListener("click", () => {
+      svg.transition().duration(250).call(zoom.scaleBy, 0.67);
+    });
+    document.getElementById("zoom-reset").addEventListener("click", () => {
+      zoomToRegion(state.active ? state.region : "All");
+    });
+
+    window.addEventListener("resize", () => {
+      fitProjection();
+    });
+
+    // Start app
+    window.addEventListener("DOMContentLoaded", initMap);
+  </script>
+</body>
+</html>
